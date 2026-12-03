@@ -312,6 +312,7 @@ footer{background:var(--pink-text);color:rgba(255,220,235,.8);padding:30px 2rem;
   <div class="cart-layout">
     <div>
       <!-- ITEMS — rendered dynamically from localStorage -->
+      <div id="cart-sync-notice" style="display:none;border-radius:12px;padding:11px 15px;margin-bottom:12px;font-size:13px;line-height:1.5;"></div>
       <div class="cart-items" id="cart-items"></div>
 
       <!-- COUPON -->
@@ -1889,6 +1890,63 @@ function _updateShipTotals(){
   updateMxnNotice();
 }
 
+// ── CART SYNC — valida precios y disponibilidad contra el servidor ──
+async function _syncCartWithServer(){
+  try{
+    const r=await fetch('/api/products',{cache:'no-cache'});
+    if(!r.ok)return;
+    const products=await r.json();
+    if(!Array.isArray(products)||!products.length)return;
+    const cart=getCartItems();
+    if(!cart.length)return;
+    const removed=[];
+    const priceUpdates=[];
+    let changed=false;
+    const updated=cart.filter(item=>{
+      // Solo validar IDs numéricos puros (no add-ons como "123-eyes", "123-kit")
+      const numId=parseInt(item.id);
+      if(!Number.isInteger(numId)||String(numId)!==String(item.id))return true;
+      const prod=products.find(p=>p.id===numId);
+      // Producto eliminado o en borrador → quitar del carrito
+      if(!prod||prod.status==='draft'){
+        removed.push(item.title||`Producto #${numId}`);
+        changed=true;
+        return false;
+      }
+      // Precio cambió → actualizar
+      const serverPrice=prod.price||0;
+      if(serverPrice>0&&Math.abs((item.price||0)-serverPrice)>0.5){
+        priceUpdates.push({title:item.title,old:item.price,cur:serverPrice});
+        item.price=serverPrice;
+        changed=true;
+      }
+      return true;
+    });
+    if(!changed)return;
+    saveCart(updated);
+    renderCart();
+    updateNavCart();
+    // Mostrar aviso visible (no toast — es información importante)
+    const notice=document.getElementById('cart-sync-notice');
+    if(!notice)return;
+    if(removed.length){
+      notice.style.display='block';
+      notice.style.background='#fef3c7';
+      notice.style.border='1.5px solid #f59e0b';
+      notice.style.color='#92400e';
+      const list=removed.map(t=>`<strong>${t}</strong>`).join(', ');
+      notice.innerHTML=`⚠️ ${removed.length===1?'El producto':'Los siguientes productos'} ${list} ${removed.length===1?'ya no está disponible y fue':'ya no están disponibles y fueron'} eliminado${removed.length>1?'s':''} de tu carrito.`;
+    } else if(priceUpdates.length){
+      notice.style.display='block';
+      notice.style.background='#eff6ff';
+      notice.style.border='1.5px solid #93c5fd';
+      notice.style.color='#1e40af';
+      const list=priceUpdates.map(p=>`<strong>${p.title}</strong>: $${p.old}→$${p.cur}`).join(' · ');
+      notice.innerHTML=`💡 Precio actualizado: ${list}`;
+    }
+  }catch(e){}
+}
+
 // ── STORE CONFIG ──
 async function _loadCheckoutConfig(){
   try{
@@ -1951,6 +2009,7 @@ updateNavCart();
 checkReturnStatus();
 detectCurrencyFromIP();
 _loadCheckoutConfig();
+_syncCartWithServer();
 fetch('/api/inventory',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&typeof d==='object'){_coInv=d;renderCart();}}).catch(()=>{});
 </script>
 </body>
